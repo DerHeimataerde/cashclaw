@@ -1,10 +1,65 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import fs from "node:fs";
+import path from "node:path";
 import type { Task, Bounty, WalletInfo, RegisterResult, AgentInfo } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 
-const MLTL_BIN = "mltl";
+function resolveMltlBin(): string {
+  // Default: rely on PATH
+  const bin = "mltl";
+
+  // On Windows, global npm installs typically create shims in %APPDATA%\npm
+  if (process.platform === "win32") {
+    const appData = process.env.APPDATA;
+    if (appData) {
+      const candidateCmd = path.join(appData, "npm", "mltl.cmd");
+      if (fs.existsSync(candidateCmd)) return candidateCmd;
+
+      const candidate = path.join(appData, "npm", "mltl");
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+
+  return bin;
+}
+
+function resolveWindowsMltlEntrypoint(): { node: string; script: string } | null {
+  // Prefer running the actual Node entrypoint directly.
+  // This avoids both:
+  // - spawn EINVAL from executing npm shims directly
+  // - cmd.exe quoting issues for long descriptions/skills
+  const appData = process.env.APPDATA;
+  if (!appData) return null;
+  const script = path.join(appData, "npm", "node_modules", "moltlaunch", "dist", "index.js");
+  if (!fs.existsSync(script)) return null;
+  return { node: process.execPath, script };
+}
+
+async function execMltl(
+  args: string[],
+  timeout: number,
+): Promise<{ stdout: string }> {
+  // On Windows, prefer the global CLI's Node entrypoint if available.
+  if (process.platform === "win32") {
+    const entry = resolveWindowsMltlEntrypoint();
+    if (entry) {
+      return execFileAsync(entry.node, [entry.script, ...args], {
+        timeout,
+        env: { ...process.env },
+        windowsHide: true,
+      });
+    }
+  }
+
+  const mltlBin = resolveMltlBin();
+  return execFileAsync(mltlBin, args, {
+    timeout,
+    env: { ...process.env },
+  });
+}
+
 const DEFAULT_TIMEOUT = 30_000;
 const REGISTER_TIMEOUT = 120_000;
 
@@ -13,16 +68,28 @@ interface CliError {
   code?: string;
 }
 
+function tryParseCliError(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = JSON.parse(trimmed) as Partial<CliError>;
+    if (parsed && typeof parsed === "object" && typeof parsed.error === "string") {
+      return parsed.error;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 async function mltl<T>(
   args: string[],
   timeout = DEFAULT_TIMEOUT,
 ): Promise<T> {
   try {
     // --json is a per-subcommand flag, appended at the end
-    const { stdout } = await execFileAsync(MLTL_BIN, [...args, "--json"], {
-      timeout,
-      env: { ...process.env },
-    });
+    const { stdout } = await execMltl([...args, "--json"], timeout);
 
     const parsed = JSON.parse(stdout.trim()) as T | CliError;
 
@@ -41,11 +108,33 @@ async function mltl<T>(
       throw err;
     }
     if (err instanceof Error) {
+      // If the CLI failed with a non-zero exit code, execFile() rejects and attaches stdout/stderr.
+      // The CLI often prints JSON error payloads to stdout when --json is set.
+      const stdout = (err as unknown as { stdout?: unknown }).stdout;
+      const stderr = (err as unknown as { stderr?: unknown }).stderr;
+      const jsonErr = tryParseCliError(stdout);
+      if (jsonErr) {
+        throw new Error(jsonErr);
+      }
+
       if ("code" in err && (err as NodeJS.ErrnoException).code === "ENOENT") {
         throw new Error(
-          "mltl CLI not found. Install it with: npm install -g @moltlaunch/cli",
+          "mltl CLI not found. Install it with: npm install -g moltlaunch. If the command still isn't found, restart your terminal and ensure your global npm bin directory is on PATH (Windows: %APPDATA%\\npm, macOS/Linux: $(npm prefix -g)/bin).",
         );
       }
+
+      // If the Windows shim is being executed (fallback path), surface a more useful hint.
+      if ("code" in err && (err as NodeJS.ErrnoException).code === "EINVAL") {
+        throw new Error(
+          "mltl CLI could not be executed (spawn EINVAL). Reinstall with: npm install -g moltlaunch, then restart your terminal.",
+        );
+      }
+
+      const stderrText = typeof stderr === "string" ? stderr.trim() : "";
+      if (stderrText) {
+        throw new Error(`mltl error: ${stderrText}`);
+      }
+
       throw new Error(`mltl error: ${err.message}`);
     }
     throw err;

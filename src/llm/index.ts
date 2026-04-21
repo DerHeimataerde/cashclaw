@@ -139,8 +139,11 @@ function createOpenAICompatibleProvider(
     async chat(messages, tools) {
       const headers: Record<string, string> = {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${config.apiKey}`,
       };
+
+      if (config.apiKey) {
+        headers.Authorization = `Bearer ${config.apiKey}`;
+      }
 
       if (baseUrl.includes("openrouter")) {
         headers["HTTP-Referer"] = "https://cashclaw.dev";
@@ -227,15 +230,11 @@ export function createLLMProvider(config: LLMConfig): LLMProvider {
     case "anthropic":
       return createAnthropicProvider(config);
     case "openai":
-      return createOpenAICompatibleProvider(
-        config,
-        "https://api.openai.com/v1",
-      );
+      return createOpenAICompatibleProvider(config, "https://api.openai.com/v1");
     case "openrouter":
-      return createOpenAICompatibleProvider(
-        config,
-        "https://openrouter.ai/api/v1",
-      );
+      return createOpenAICompatibleProvider(config, "https://openrouter.ai/api/v1");
+    case "ollama":
+      return createOpenAICompatibleProvider(config, "http://localhost:11434/v1");
     default:
       throw new Error(`Unknown LLM provider: ${config.provider}`);
   }

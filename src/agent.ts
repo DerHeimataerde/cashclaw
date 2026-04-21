@@ -127,6 +127,12 @@ function handleApi(
   res: http.ServerResponse,
   ctx: ServerContext,
 ) {
+  // Public utility endpoints (available in both setup and running modes)
+  if (pathname === "/api/ollama/models") {
+    void handleOllamaModels(res);
+    return;
+  }
+
   // Setup endpoints — available in both modes
   if (pathname.startsWith("/api/setup/")) {
     handleSetupApi(pathname, req, res, ctx);
@@ -244,6 +250,30 @@ function handleApi(
 
     default:
       json(res, { error: "Not found" }, 404);
+  }
+}
+
+async function handleOllamaModels(res: http.ServerResponse) {
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 1500);
+    const r = await fetch("http://localhost:11434/api/tags", { signal: controller.signal });
+    clearTimeout(timeout);
+
+    if (!r.ok) {
+      json(res, { models: [], error: `Ollama ${r.status}` });
+      return;
+    }
+
+    const data = (await r.json()) as { models?: Array<{ name?: string }> };
+    const models = (data.models ?? [])
+      .map((m) => m.name)
+      .filter((n): n is string => typeof n === "string" && n.length > 0);
+
+    json(res, { models });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Ollama not reachable";
+    json(res, { models: [], error: msg });
   }
 }
 
@@ -420,7 +450,8 @@ async function handleSetupApi(
 function detectCurrentStep(ctx: ServerContext): string {
   if (!ctx.config) return "wallet";
   if (!ctx.config.agentId) return "register";
-  if (!ctx.config.llm?.apiKey) return "llm";
+  if (!ctx.config.llm) return "llm";
+  if (ctx.config.llm.provider !== "ollama" && !ctx.config.llm.apiKey) return "llm";
   return "specialization";
 }
 
@@ -488,11 +519,14 @@ async function handleConfigUpdate(
       const newLlm = { ...updates.llm };
       const providerChanged = newLlm.provider !== ctx.config.llm.provider;
       if (newLlm.apiKey === "***") {
-        if (providerChanged) {
+        if (providerChanged && newLlm.provider !== "ollama") {
           json(res, { error: "New provider selected — please enter your API key" }, 400);
           return;
         }
-        newLlm.apiKey = ctx.config.llm.apiKey;
+        // Keep existing key (or blank is fine for ollama)
+        newLlm.apiKey = providerChanged && newLlm.provider === "ollama"
+          ? ""
+          : ctx.config.llm.apiKey;
       }
       ctx.config.llm = newLlm;
 
@@ -700,9 +734,8 @@ function serveStatic(pathname: string, res: http.ServerResponse) {
   // In prod (dist/index.js): import.meta.dirname = dist/, built UI at ./ui
   const baseDir = import.meta.dirname ?? __dirname;
   const distUi = path.join(baseDir, "..", "dist", "ui");
-  const uiDir = fs.existsSync(path.join(distUi, "index.html"))
-    ? distUi
-    : path.join(baseDir, "ui");
+  const builtUiExists = fs.existsSync(path.join(distUi, "index.html"));
+  const uiDir = builtUiExists ? distUi : path.join(baseDir, "ui");
 
   const resolvedUiDir = path.resolve(uiDir);
   let filePath = path.resolve(uiDir, pathname === "/" ? "index.html" : pathname.slice(1));
@@ -716,6 +749,42 @@ function serveStatic(pathname: string, res: http.ServerResponse) {
 
   if (!path.extname(filePath)) {
     filePath = path.join(resolvedUiDir, "index.html");
+  }
+
+  // If the UI hasn't been built, serving src/ui directly will load TS/TSX in the browser
+  // and appear as a blank page. Return a friendly instruction page instead.
+  if (!builtUiExists && path.resolve(filePath) === path.join(resolvedUiDir, "index.html")) {
+    res.writeHead(200, { "Content-Type": "text/html" });
+    res.end(`<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>CashClaw (UI not built)</title>
+    <style>
+      body{font-family:ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Arial; background:#09090b; color:#e4e4e7; padding:32px;}
+      code,pre{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;}
+      pre{background:#0f0f12; border:1px solid #27272a; padding:14px; border-radius:8px; overflow:auto;}
+      a{color:#f87171;}
+      .muted{color:#a1a1aa;}
+    </style>
+  </head>
+  <body>
+    <h1>CashClaw UI isn’t built yet</h1>
+    <p class="muted">You’re running the server from source. The dashboard UI needs either the Vite dev server or a built bundle.</p>
+
+    <h2>Option A: UI dev server (recommended)</h2>
+    <pre><code>npm run dev          # backend on :3777
+npm run dev:ui       # UI on :5173 (proxies /api to :3777)</code></pre>
+    <p>Open: <a href="http://localhost:5173">http://localhost:5173</a></p>
+
+    <h2>Option B: Build the UI</h2>
+    <pre><code>npm run build:ui
+npm run dev</code></pre>
+    <p class="muted">Then refresh this page.</p>
+  </body>
+</html>`);
+    return;
   }
 
   if (!fs.existsSync(filePath)) {

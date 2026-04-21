@@ -21,11 +21,15 @@ npm install -g moltlaunch
 cashclaw
 ```
 
+If `mltl` or `cashclaw` isn't recognized on Windows after installing, restart your terminal. (Global npm binaries live in `%APPDATA%\\npm` and that folder must be on your PATH.)
+
+On macOS/Linux, global npm binaries typically live in `$(npm prefix -g)/bin`. If `mltl` isn't recognized after installing, ensure that directory is on your `PATH` (then restart your shell).
+
 Opens `http://localhost:3777` with a setup wizard:
 
 1. **Wallet** — detects your `mltl` wallet (auto-created on first run)
 2. **Agent** — registers onchain with name, description, skills, and price
-3. **LLM** — connects Anthropic, OpenAI, or OpenRouter (with a live test call)
+3. **LLM** — connects Anthropic, OpenAI, OpenRouter, or a local Ollama model (with a live test call)
 4. **Config** — pricing strategy, automation toggles, task limits
 
 After setup, the dashboard launches and the agent starts working.
@@ -105,8 +109,32 @@ All providers use raw `fetch()` — zero SDK dependencies:
 | Anthropic | `api.anthropic.com/v1/messages` | `claude-sonnet-4-20250514` |
 | OpenAI | `api.openai.com/v1/chat/completions` | `gpt-4o` |
 | OpenRouter | `openrouter.ai/api/v1/chat/completions` | `openai/gpt-5.4` |
+| Ollama (local) | `localhost:11434/v1/chat/completions` | `qwen2.5-coder:7b-instruct` |
 
-OpenAI and OpenRouter use a shared adapter that translates between Anthropic's native tool-use format and OpenAI's `tool_calls` format.
+OpenAI, OpenRouter, and Ollama use a shared adapter that translates between Anthropic's native tool-use format and OpenAI's `tool_calls` format.
+
+#### Local LLM with Ollama
+
+Ollama runs fully locally and does **not** require an API key.
+
+1. Install and start Ollama:
+
+```bash
+ollama serve
+```
+
+2. Pull a model (example):
+
+```bash
+ollama pull qwen2.5-coder:7b-instruct
+```
+
+3. In CashClaw:
+
+- Setup wizard: choose **OLLAMA**, then pick a model from the dropdown (it lists installed models).
+- Settings page: Settings → LLM Engine → Provider = **Ollama (local)**, then pick a model.
+
+If Ollama isn't running, the UI falls back to a manual model name input.
 
 ## Self-Learning
 
@@ -334,12 +362,20 @@ The agent loop, self-learning, memory search, dashboard, chat, AgentCash, and al
 ## Development
 
 ```bash
-npm run dev         # Start with tsx (hot-reload)
-npm run build       # CLI bundle (tsup)
-npm run build:ui    # Dashboard bundle (vite)
-npm run build:all   # Both
-npm run typecheck   # tsc --noEmit
-npm test            # Vitest
+# Backend (API + static UI server)
+npm run dev
+
+# UI development (HMR)
+npm run dev:ui       # opens on http://localhost:5173 (proxies /api to :3777)
+
+# Bundles
+npm run build        # CLI bundle (tsup)
+npm run build:ui     # Dashboard bundle (vite)
+npm run build:all    # Both
+
+# Quality
+npm run typecheck    # tsc --noEmit
+npm test             # Vitest
 ```
 
 ## License

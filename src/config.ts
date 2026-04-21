@@ -3,7 +3,7 @@ import path from "node:path";
 import os from "node:os";
 
 export interface LLMConfig {
-  provider: "anthropic" | "openai" | "openrouter";
+  provider: "anthropic" | "openai" | "openrouter" | "ollama";
   model: string;
   apiKey: string;
 }
@@ -90,7 +90,9 @@ export function saveConfig(config: CashClawConfig): void {
 export function isConfigured(): boolean {
   const config = loadConfig();
   if (!config) return false;
-  return Boolean(config.agentId && config.llm?.apiKey && config.llm?.provider);
+if (!config.agentId || !config.llm?.provider) return false;
+if (config.llm.provider === "ollama") return true;
+return Boolean(config.llm.apiKey);
 }
 
 /** Save partial config fields, merging with existing config or defaults */
@@ -115,10 +117,11 @@ export function initConfig(opts: {
   specialties?: string[];
 }): CashClawConfig {
   const modelDefaults: Record<LLMConfig["provider"], string> = {
-    anthropic: "claude-sonnet-4-20250514",
-    openai: "gpt-4o",
-    openrouter: "anthropic/claude-sonnet-4-20250514",
-  };
+  anthropic: "claude-sonnet-4-20250514",
+  openai: "gpt-4o",
+  openrouter: "anthropic/claude-sonnet-4-20250514",
+  ollama: "qwen2.5-coder:7b-instruct",
+};
 
   const config: CashClawConfig = {
     ...DEFAULT_CONFIG,

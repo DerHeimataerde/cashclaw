@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../lib/api.js";
 
 interface LLMStepProps {
@@ -9,33 +9,60 @@ const PROVIDERS = [
   { value: "anthropic", label: "ANTHROPIC", desc: "Claude models", model: "claude-sonnet-4-20250514" },
   { value: "openai", label: "OPENAI", desc: "GPT-4o", model: "gpt-4o" },
   { value: "openrouter", label: "OPENROUTER", desc: "Multi-provider", model: "openai/gpt-5.4" },
+  { value: "ollama", label: "OLLAMA", desc: "Local models (http://localhost:11434)", model: "qwen2.5-coder:7b-instruct" },
 ];
 
 export function LLMStep({ onNext }: LLMStepProps) {
   const [provider, setProvider] = useState("anthropic");
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState(PROVIDERS[0].model);
+  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testResult, setTestResult] = useState<string | null>(null);
   const [testPassed, setTestPassed] = useState(false);
   const [error, setError] = useState("");
 
+  const needsApiKey = provider !== "ollama";
+
+  useEffect(() => {
+    if (provider !== "ollama") {
+      setOllamaModels([]);
+      return;
+    }
+
+    let cancelled = false;
+    api.getOllamaModels().then((r) => {
+      if (cancelled) return;
+      setOllamaModels(r.models ?? []);
+      // If current model isn't installed, nudge to an installed one.
+      if (r.models && r.models.length > 0 && !r.models.includes(model)) {
+        setModel(r.models[0]);
+      }
+    }).catch(() => {
+      if (cancelled) return;
+      setOllamaModels([]);
+    });
+
+    return () => { cancelled = true; };
+  }, [provider]);
+
   function handleProviderChange(p: string) {
     setProvider(p);
     const prov = PROVIDERS.find((pr) => pr.value === p);
     setModel(prov?.model ?? "");
+    if (p === "ollama") setApiKey("");
     setTestPassed(false);
     setTestResult(null);
   }
 
   async function handleTest() {
-    if (!apiKey.trim()) return;
+    if (needsApiKey && !apiKey.trim()) return;
     setTesting(true);
     setError("");
     setTestResult(null);
     try {
-      const result = await api.testLLM({ provider, model, apiKey });
+      const result = await api.testLLM({ provider, model, apiKey: needsApiKey ? apiKey : "" });
       setTestResult(result.response);
       setTestPassed(true);
     } catch (err) {
@@ -50,7 +77,7 @@ export function LLMStep({ onNext }: LLMStepProps) {
     setSaving(true);
     setError("");
     try {
-      await api.saveLLM({ provider, model, apiKey });
+      await api.saveLLM({ provider, model, apiKey: needsApiKey ? apiKey : "" });
       onNext();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save");
@@ -103,20 +130,35 @@ export function LLMStep({ onNext }: LLMStepProps) {
             type="password"
             value={apiKey}
             onChange={(e) => { setApiKey(e.target.value); setTestPassed(false); }}
-            placeholder="sk-..."
+            placeholder={needsApiKey ? "sk-..." : "Not required for Ollama"}
+            disabled={!needsApiKey}
             className={inputCls}
           />
         </div>
 
         <div>
           <label className="block text-[8px] text-zinc-700 font-mono font-bold tracking-[0.2em] mb-1">MODEL</label>
-          <input type="text" value={model} onChange={(e) => setModel(e.target.value)} className={inputCls} />
+          {provider === "ollama" && ollamaModels.length > 0 ? (
+            <select value={model} onChange={(e) => setModel(e.target.value)} className={inputCls}>
+              {ollamaModels.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          ) : (
+            <input
+              type="text"
+              value={model}
+              onChange={(e) => setModel(e.target.value)}
+              placeholder={provider === "ollama" ? "e.g. llama3.1:8b-instruct" : undefined}
+              className={inputCls}
+            />
+          )}
         </div>
       </div>
 
       <button
         onClick={handleTest}
-        disabled={testing || !apiKey.trim()}
+        disabled={testing || (needsApiKey && !apiKey.trim())}
         className="w-full py-2 border border-zinc-800 rounded-sm text-[10px] text-zinc-500 hover:bg-zinc-900/50 disabled:opacity-40 font-mono tracking-wider transition-colors"
       >
         {testing ? (

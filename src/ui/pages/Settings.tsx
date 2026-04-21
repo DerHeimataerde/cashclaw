@@ -52,12 +52,45 @@ export function Settings() {
   const [config, setConfig] = useState<ConfigData | null>(null);
   const [agentInfo, setAgentInfo] = useState<AgentInfo | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
+  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
   const [llmTesting, setLlmTesting] = useState(false);
   const [llmTestResult, setLlmTestResult] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [ethPrice, setEthPrice] = useState<number>(0);
+
+  const needsApiKey = form?.llmProvider !== "ollama";
+
+  useEffect(() => {
+    if (!form) return;
+    if (form.llmProvider !== "ollama") {
+      setOllamaModels([]);
+      return;
+    }
+
+    let cancelled = false;
+    api.getOllamaModels().then((r) => {
+      if (cancelled) return;
+      const models = r.models ?? [];
+      setOllamaModels(models);
+
+      // If switching to ollama with a non-ollama-ish model selected, pick something sensible.
+      if (models.length > 0 && !models.includes(form.llmModel)) {
+        update("llmModel", models[0]);
+      } else if (models.length === 0 && (!form.llmModel || form.llmModel === "gpt-4o")) {
+        update("llmModel", "qwen2.5-coder:7b-instruct");
+      }
+    }).catch(() => {
+      if (cancelled) return;
+      setOllamaModels([]);
+      if (!form.llmModel || form.llmModel === "gpt-4o") {
+        update("llmModel", "qwen2.5-coder:7b-instruct");
+      }
+    });
+
+    return () => { cancelled = true; };
+  }, [form?.llmProvider]);
 
   useEffect(() => {
     api.getConfig().then((c) => {
@@ -87,7 +120,7 @@ export function Settings() {
     setSaving(true);
     setMessage("");
     try {
-      const hasRealKey = form.llmApiKey !== "***" && form.llmApiKey.trim() !== "";
+      const hasRealKey = needsApiKey && form.llmApiKey !== "***" && form.llmApiKey.trim() !== "";
       const llmChanged =
         form.llmProvider !== config.llm.provider ||
         form.llmModel !== config.llm.model ||
@@ -142,7 +175,9 @@ export function Settings() {
       const result = await api.testLLM({
         provider: form.llmProvider,
         model: form.llmModel,
-        apiKey: form.llmApiKey === "***" ? config?.llm.apiKey ?? "" : form.llmApiKey,
+        apiKey: form.llmProvider === "ollama"
+          ? ""
+          : (form.llmApiKey === "***" ? config?.llm.apiKey ?? "" : form.llmApiKey),
       });
       setLlmTestResult(result.response);
     } catch (err) {
@@ -247,14 +282,36 @@ export function Settings() {
                     <option value="anthropic">Anthropic</option>
                     <option value="openai">OpenAI</option>
                     <option value="openrouter">OpenRouter</option>
+                    <option value="ollama">Ollama (local)</option>
                   </select>
                 </Field>
                 <Field label="Model">
-                  <input type="text" value={form.llmModel} onChange={(e) => update("llmModel", e.target.value)} placeholder="claude-sonnet-4-20250514" className={inputClass} />
+                  {form.llmProvider === "ollama" && ollamaModels.length > 0 ? (
+                    <select value={form.llmModel} onChange={(e) => update("llmModel", e.target.value)} className={inputClass}>
+                      {ollamaModels.map((m) => (
+                        <option key={m} value={m}>{m}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={form.llmModel}
+                      onChange={(e) => update("llmModel", e.target.value)}
+                      placeholder={form.llmProvider === "ollama" ? "e.g. llama3.1:8b-instruct" : "claude-sonnet-4-20250514"}
+                      className={inputClass}
+                    />
+                  )}
                 </Field>
               </div>
               <Field label="API Key">
-                <input type="password" value={form.llmApiKey} onChange={(e) => update("llmApiKey", e.target.value)} className={inputClass} />
+                <input
+                  type="password"
+                  value={needsApiKey ? form.llmApiKey : ""}
+                  onChange={(e) => update("llmApiKey", e.target.value)}
+                  placeholder={needsApiKey ? undefined : "Not required for Ollama"}
+                  disabled={!needsApiKey}
+                  className={inputClass}
+                />
               </Field>
               <div className="flex items-center gap-3">
                 <button onClick={() => void testLlm()} disabled={llmTesting} className="px-3.5 py-2 rounded-md text-[12px] font-semibold transition-colors disabled:opacity-30 text-zinc-300 bg-zinc-800 hover:bg-zinc-700 border border-zinc-700/50">

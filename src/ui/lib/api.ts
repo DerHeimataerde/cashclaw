@@ -147,6 +147,11 @@ export interface LLMTestResult {
   response: string;
 }
 
+export interface OllamaModelsResult {
+  models: string[];
+  error?: string;
+}
+
 export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
@@ -197,6 +202,7 @@ export const api = {
     post<{ ok: boolean }>("/api/setup/llm", llm),
   testLLM: (llm: { provider: string; model: string; apiKey: string }) =>
     post<LLMTestResult>("/api/setup/llm/test", llm),
+  getOllamaModels: () => get<OllamaModelsResult>("/api/ollama/models"),
   saveSpecialization: (spec: {
     specialties: string[];
     pricing: { strategy: string; baseRateEth: string; maxRateEth: string };
